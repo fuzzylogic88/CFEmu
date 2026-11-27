@@ -2,6 +2,160 @@
 {
     public static class CFTypes
     {
+        public class DeviceState(string? progRom, string? suppRom, bool stepInstruction)
+        {
+            public readonly byte[] prog_rom = progRom == null ? [] : File.ReadAllBytes(progRom); // 4MB program ROM
+            public readonly byte[] supp_rom = suppRom == null ? [] : File.ReadAllBytes(suppRom); // 8Kbit / 1Kbyte external EEPROM
+
+            public bool CPU_HALT = false;
+
+            public int user_stack_ptr = 0;
+            public int interrupt_mask = 0;
+            public uint PC = 0;
+
+            // 16bit sreg 0-7: user byte, 8-15: system byte
+            public ushort sreg = 0b00000000_00000000;
+
+            // GPR D7-D0, A7-A0 (section 1-2)
+            public uint[] D = new uint[8]; // D0-D7
+            public uint[] A = new uint[8]; // A0-A7, where A7 is stack pointer
+
+            public Dictionary<ushort, uint> ControlRegisters = new()
+            {
+                [0x000] = 0x00000000, // SFC
+                [0x001] = 0x00000000, // DFC
+                [0x800] = 0x00000000, // USP
+                [0x801] = 0x00000000, // VBR
+                [0x002] = 0x00000000, // CACR
+                [0x004] = 0x00000000, // ACR0 
+                [0x005] = 0x00000000, // ACR1 
+                [0xC04] = 0x00000000, // RAMBAR 
+                [0x802] = 0x00000000, // CAAR
+                [0x803] = 0x00000000, // MSP
+                [0x804] = 0x00000000, // ISP
+            };
+
+            public static int RAM_SIZE = 0x2FFFFFF; // 2x 512K x 16Bit x 2 bank chips
+            private readonly uint[] RAM = new uint[RAM_SIZE];
+
+            public uint perihph_base = 0x01FFE000;
+            public uint perihph_end = 0x01FFFFFF;
+
+
+            public uint RamRead(uint addr, Size sz)
+            {
+                // eventually break out periph. by address space and handle differently
+                if (addr >= perihph_base && addr <= perihph_end)
+                {
+                    Console.ForegroundColor = ConsoleColor.Cyan;
+                    Console.WriteLine($"MMIO R.{sz}: 0x{addr:X8} -> 0x{RAM[addr]:X8}");
+                    Console.ForegroundColor = ConsoleColor.White;
+                }
+                else
+                {
+                    Console.WriteLine($"RAM R.{sz}: 0x{addr:X8} -> 0x{RAM[addr]:X8}");
+                }
+
+                return sz switch
+                {
+                    Size.Byte => RAM[addr] & 0xFF,
+                    Size.Word => RAM[addr] & 0xFFFF,
+                    Size.Long => RAM[addr],
+                    _ => throw new Exception("No size provided to RamRead()"),
+                };
+            }
+
+            public void RamWrite(uint addr, uint data, Size sz)
+            {
+                if (addr >= perihph_base && addr <= perihph_end)
+                {
+                    // write to peripheral
+                    Console.ForegroundColor = ConsoleColor.Cyan;
+                    Console.WriteLine($"MMIO W.{sz}: 0x{addr:X8} <- 0x{data:X8}");
+                    Console.ForegroundColor = ConsoleColor.White;
+                }
+                else
+                {
+                    Console.WriteLine($"RAM W.{sz}: 0x{addr:X8} <- 0x{data:X8}");
+                }
+
+                RAM[addr] = sz switch
+                {
+                    Size.Byte => (RAM[addr] & 0xFFFFFF00) | (data & 0xFF),
+                    Size.Word => (RAM[addr] & 0xFFFF0000) | (data & 0xFFFF),
+                    Size.Long => data,
+                    _ => throw new Exception("No size provided to RamWrite()"),
+                };
+            }
+
+            // Reset Exception : Section 8-6
+            public void Reset()
+            {
+                sreg = 0x2000;                          // set supervisor mode (S=1, M=0)
+                interrupt_mask = 0x7;                   // interrupt priority level $7 (111)
+                ControlRegisters[0x804] =
+                    (uint)progRom[0x0] << 24 |
+                    (uint)progRom[0x1] << 16 |
+                    (uint)progRom[0x2] << 8 |
+                    progRom[0x3];
+
+                PC = 0x400;
+
+                // prefetch three words? // 
+                Console.WriteLine("CPU reset.");
+            }
+
+            private readonly int clockDelayMs = 0;
+            static bool clock_enabled = false;
+            public ManualResetEvent clockTick = new(false);
+
+            /// <summary>
+            /// Generates a periodic timer pulse
+            /// </summary>
+            private void clock_task()
+            {
+                while (true)
+                {
+                    while (clock_enabled)
+                    {
+                        if (stepInstruction)
+                        {
+                            Console.WriteLine("- press a key -");
+                            Console.ReadKey();
+                        }
+                        else
+                        {
+                            Thread.Sleep(clockDelayMs);
+                        }
+                        clockTick.Set();
+                    }
+                }
+            }
+            public void EnableClock()
+            {
+                if (!clock_enabled)
+                {
+                    clock_enabled = true;
+                    Task.Factory.StartNew(clock_task);
+                    Console.WriteLine("Clock enabled.");
+                }
+                else
+                {
+                    Console.WriteLine("Clock already enabled.");
+                }
+            }
+            public void DisableClock()
+            {
+                clock_enabled = false;
+                Console.WriteLine("Clock disabled.");
+            }
+            public void WaitTick()
+            {
+                clockTick.WaitOne();
+                clockTick.Reset();
+            }
+        }
+
         public enum QMathOp
         {
             ADD,        // addq

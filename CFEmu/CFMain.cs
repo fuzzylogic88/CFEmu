@@ -11,165 +11,22 @@ namespace CFEmu
 {
     internal class CFMain
     {
-        public class DeviceState(string progRom, string suppRom)
+        public static bool STEP_INSTRUCTION = false;    // TRUE to single-step through instructions
+
+        /// <summary>
+        /// Hack-y way to ensure emulation isn't stuck on a peripheral read expecting a specific value
+        /// </summary>
+        /// <param name="ds"></param>
+        static void ApplyPeriphState(DeviceState ds)
         {
-            public readonly byte[] prog_rom = File.ReadAllBytes(progRom); // 4MB program ROM
-            public readonly byte[] supp_rom = File.ReadAllBytes(suppRom); // 8Kbit / 1Kbyte external EEPROM
-
-            public bool CPU_HALT = false;
-
-            public int user_stack_ptr = 0;
-            public int interrupt_mask = 0;
-            public uint PC = 0;
-
-            // 16bit sreg 0-7: user byte, 8-15: system byte
-            public ushort sreg = 0b00000000_00000000;
-
-            // GPR D7-D0, A7-A0 (section 1-2)
-            public uint[] D = new uint[8]; // D0-D7
-            public uint[] A = new uint[8]; // A0-A7, where A7 is stack pointer
-
-            public Dictionary<ushort, uint> ControlRegisters = new()
+            if (ds.PC == 0xA8E)
             {
-                [0x000] = 0x00000000, // SFC
-                [0x001] = 0x00000000, // DFC
-                [0x800] = 0x00000000, // USP
-                [0x801] = 0x00000000, // VBR
-                [0x002] = 0x00000000, // CACR
-                [0x004] = 0x00000000, // ACR0 
-                [0x005] = 0x00000000, // ACR1 
-                [0xC04] = 0x00000000, // RAMBAR 
-                [0x802] = 0x00000000, // CAAR
-                [0x803] = 0x00000000, // MSP
-                [0x804] = 0x00000000, // ISP
-            };
-
-            public static int RAM_SIZE = 0x2FFFFFF; // 2x 512K x 16Bit x 2 bank chips
-            private readonly uint[] RAM = new uint[RAM_SIZE];
-
-            public uint perihph_base = 0x01FFE000;
-            public uint perihph_end = 0x01FFFFFF;
-
-
-            public uint RamRead(uint addr, Size sz)
-            {
-                // eventually break out periph. by address space and handle differently
-                if (addr >= perihph_base && addr <= perihph_end)
-                {
-                    Console.ForegroundColor = ConsoleColor.Cyan;
-                    Console.WriteLine($"MMIO R.{sz}: 0x{addr:X8} -> 0x{RAM[addr]:X8}");
-                    Console.ForegroundColor = ConsoleColor.White;
-                }
-                else
-                {
-                    Console.WriteLine($"RAM R.{sz}: 0x{addr:X8} -> 0x{RAM[addr]:X8}");
-                }
-
-                return sz switch
-                {
-                    Size.Byte => RAM[addr] & 0xFF,
-                    Size.Word => RAM[addr] & 0xFFFF,
-                    Size.Long => RAM[addr],
-                    _ => throw new Exception("No size provided to RamRead()"),
-                };
+                ds.RamWrite(0x01FFFB06, 0x86, Size.Byte);
             }
-
-            public void RamWrite(uint addr, uint data, Size sz)
+            if (ds.PC == 0xAD8)
             {
-                if (addr >= perihph_base && addr <= perihph_end)
-                {
-                    // write to peripheral
-                    Console.ForegroundColor = ConsoleColor.Cyan;
-                    Console.WriteLine($"MMIO W.{sz}: 0x{addr:X8} <- 0x{data:X8}");
-                    Console.ForegroundColor = ConsoleColor.White;
-                }
-                else
-                {
-                    Console.WriteLine($"RAM W.{sz}: 0x{addr:X8} <- 0x{data:X8}");
-                }
-
-                RAM[addr] = sz switch
-                {
-                    Size.Byte => (RAM[addr] & 0xFFFFFF00) | (data & 0xFF),
-                    Size.Word => (RAM[addr] & 0xFFFF0000) | (data & 0xFFFF),
-                    Size.Long => data,
-                    _ => throw new Exception("No size provided to RamWrite()"),
-                };
+                ds.RamWrite(0x01FFFB00, 0x53, Size.Byte);
             }
-
-            // Reset Exception : Section 8-6
-            public void Reset()
-            {
-                sreg = 0x2000;                          // set supervisor mode (S=1, M=0)
-                interrupt_mask = 0x7;                   // interrupt priority level $7 (111)
-                ControlRegisters[0x804] =
-                    (uint)progRom[0x0] << 24 |
-                    (uint)progRom[0x1] << 16 |
-                    (uint)progRom[0x2] << 8 |
-                    progRom[0x3];
-
-                PC = 0x400;
-
-                ApplyInitialPeriphState(this);
-
-                // prefetch three words? // 
-                Console.WriteLine("CPU reset.");
-            }
-
-            private readonly int clockDelayMs = 0;
-            static bool clock_enabled = false;
-            public ManualResetEvent clockTick = new(false);
-
-            /// <summary>
-            /// Generates a periodic timer pulse
-            /// </summary>
-            private void clock_task()
-            {
-                while (true)
-                {
-                    while (clock_enabled)
-                    {
-                        if (STEP_INSTRUCTION)
-                        {
-                            Console.WriteLine("- press a key -");
-                            Console.ReadKey();
-                        }
-                        else
-                        {
-                            Thread.Sleep(clockDelayMs);
-                        }
-                        clockTick.Set();
-                    }
-                }
-            }
-            public void EnableClock()
-            {
-                if (!clock_enabled)
-                {
-                    clock_enabled = true;
-                    Task.Factory.StartNew(clock_task);
-                    Console.WriteLine("Clock enabled.");
-                }
-                else
-                {
-                    Console.WriteLine("Clock already enabled.");
-                }
-            }
-            public void DisableClock()
-            {
-                clock_enabled = false;
-                Console.WriteLine("Clock disabled.");
-            }
-            public void WaitTick()
-            {
-                clockTick.WaitOne();
-                clockTick.Reset();
-            }
-        }
-
-        static void ApplyInitialPeriphState(DeviceState ds)
-        {
-            ds.RamWrite(0x01fffb06, 0x86, Size.Byte); // req'd by : PC 0x0A8e
         }
 
         static void Main(string[] args)
@@ -177,14 +34,12 @@ namespace CFEmu
             Console.ForegroundColor = ConsoleColor.White;
             Console.Title = "CFEmu";
 
-            DeviceState ds = new("prog_rom.bin", "supp_rom.BIN");
+            DeviceState ds = new("prog_rom.bin", "supp_rom.BIN", STEP_INSTRUCTION);
 
             ds.Reset();
             ds.EnableClock();
             ExecuteProgram(ds);
         }
-
-        public static bool STEP_INSTRUCTION = false;    // TRUE to single-step through instructions
 
         /// <summary>
         /// Executes instructions contained by prog_rom[] of the DeviceState object
@@ -198,6 +53,9 @@ namespace CFEmu
                 ds.WaitTick();
                 try
                 {
+                    // Apply any required modifications to peripheral address space before current PC is executed
+                    ApplyPeriphState(ds);
+
                     ushort inst = 0;
 
                     // combine the two bytes into a single 16bit opcode & operand
@@ -205,7 +63,7 @@ namespace CFEmu
                     ushort extA = (ushort)((ds.prog_rom[ds.PC + 2] << 8) | ds.prog_rom[ds.PC + 3]);
                     ushort extB = (ushort)((ds.prog_rom[ds.PC + 4] << 8) | ds.prog_rom[ds.PC + 5]);
 
-                    if (ds.PC == 0xAC6)
+                    if (ds.PC == 0xACA)
                     {
                         //ExportRAMContents(ds);
                         Console.WriteLine("!!! BREAK !!!");
@@ -286,6 +144,9 @@ namespace CFEmu
                                     continue;
                                 case 0x0090:
                                     PEA(ds, opc, extA, extB);
+                                    continue;
+                                case 0x0093:
+                                    EXT(ds, opc);  // EXT / EXTB
                                     continue;
                                 case 0x0091: // reg->mem movem_l
                                 case 0x0099: // mem->reg movem_l
@@ -454,6 +315,47 @@ namespace CFEmu
         }
 
         /// <summary>
+        /// Sign-extend (EXT / EXTB)
+        /// </summary>
+        static void EXT(DeviceState ds, ushort opc)
+        {
+            uint opmode = (uint)((opc & 0x1C0) >> 6);
+            uint dst_reg = (uint)(opc & 0x7);
+
+            bool N = false, Z = false;
+            uint res = 0;
+
+            uint src_val = ds.D[dst_reg];
+
+            switch (opmode)
+            {
+                case 2:     // extend low byte of d[reg] -> word
+                    res = SignExtend(ds.D[dst_reg], Size.Byte, Size.Word);
+                    N = (res & 0x8000) != 0;
+                    Z = (res & 0xFFFF) == 0;
+                    break;
+                case 3:     // extend low word of d[reg] -> long
+                    res = SignExtend(ds.D[dst_reg], Size.Word, Size.Long);
+                    N = (res & 0x8000_0000) != 0;
+                    Z = (res & 0xFFFF_FFFF) == 0;
+                    break;
+                case 7:     // extend low byte of d[reg] -> long
+                    res = SignExtend(ds.D[dst_reg], Size.Byte, Size.Long);
+                    N = (res & 0x8000_0000) != 0;
+                    Z = (res & 0xFFFF_FFFF) == 0;
+                    break;
+            }
+
+            // apply result extended value to data register
+            ds.D[dst_reg] = res;
+
+            Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tEXT D[{dst_reg}] 0x{src_val:X8} -> 0x{res:X8}");
+
+            UpdateSREG(ds, negative: N, zero: Z, overflow: false, carry: false);
+            ds.PC += 2;
+        }
+
+        /// <summary>
         /// Decodes MOVE instructions and chooses correct move type
         /// </summary>
         /// <param name="ds"></param>
@@ -483,36 +385,36 @@ namespace CFEmu
             if (extCnt == 0)
             {
                 // data encoded in instruction or retrieved from reg/mem
-                if (src_am == AddressingMode.DataRegisterDirect)
+                switch (src_am)
                 {
-                    data = ds.D[src_reg];
-                }
-                else if (src_am == AddressingMode.AddressRegisterDirect)
-                {
-                    data = ds.A[src_reg];
-                }
-                else if (src_am == AddressingMode.AddressRegisterIndirectWithPostIncrement)
-                {
-                    data = ds.A[src_reg];
-                    switch (size)
-                    {
-                        case 0:
-                            if (src_reg == 7) //SP case, 2 decremented
-                            {
+                    case AddressingMode.DataRegisterDirect:
+                        data = ds.D[src_reg];
+                        break;
+                    case AddressingMode.AddressRegisterDirect:
+                        data = ds.A[src_reg];
+                        break;
+                    case AddressingMode.AddressRegisterIndirectWithPostIncrement:
+                        data = ds.A[src_reg];
+                        switch (size)
+                        {
+                            case 0:
+                                if (src_reg == 7) //SP case, 2 decremented
+                                {
+                                    ds.A[src_reg] += 2;
+                                }
+                                else
+                                {
+                                    ds.A[src_reg] += 1;
+                                }
+                                break;
+                            case 1:
                                 ds.A[src_reg] += 2;
-                            }
-                            else
-                            {
-                                ds.A[src_reg] += 1;
-                            }
-                            break;
-                        case 1:
-                            ds.A[src_reg] += 2;
-                            break;
-                        case 2:
-                            ds.A[src_reg] += 4;
-                            break;
-                    }
+                                break;
+                            case 2:
+                                ds.A[src_reg] += 4;
+                                break;
+                        }
+                        break;
                 }
             }
             else
@@ -549,7 +451,6 @@ namespace CFEmu
                     case 2:
                         ds.A[dst_reg] -= 4;
                         break;
-
                 }
             }
 
@@ -658,7 +559,7 @@ namespace CFEmu
                     uint result = ds.D[reg] -= extWords;
                     uint dest_sign_bit = ds.D[reg] & 0xf;
                     V = ((ds.D[reg] ^ extWords) & (ds.D[reg] ^ result) & dest_sign_bit) != 0;
-                    N = (ds.D[reg] & 0x8000) == 1;
+                    N = (ds.D[reg] & 0x8000) != 0;
                     Z = ds.D[reg] == 0;
 
                     ds.D[reg] = result;
@@ -826,6 +727,7 @@ namespace CFEmu
                             break;
                         case 2:
                             ds.D[data_reg] += extWords;
+                            Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tADD_L D[{data_reg}] + 0x{extWords:X8} -> 0x{ds.D[data_reg]:X8}");
                             break;
                         default:
                             throw new Exception("Unimplemented OPMODE in ADD_L");
@@ -1146,30 +1048,71 @@ namespace CFEmu
             (AddressingMode am, uint extWords, int extCnt) = GetAddrModeAndExtWordCount(mode, reg, 0, extA,extB);
 
             ds.A[7] -= 4;
+            uint new_val;
             switch (am)
             {
                 case AddressingMode.AbsoluteShortData:
-                    ds.RamWrite(ds.A[7], SignExtend32(extWords),Size.Long);
+                    new_val = SignExtend(extWords, Size.Word, Size.Long);
+                    ds.RamWrite(ds.A[7], new_val, Size.Long);
                     break;
                 default:
                     throw new Exception("unimplemented am in PEA");
             }
             ds.PC += (uint)(2 * extCnt + 2);
-            Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tPEA\treg:SP, ea:{SignExtend32(extWords)}");
+            Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tPEA\treg:SP, ea: 0x{new_val:X8}");
         }
 
-        static uint SignExtend32(uint data)
+        /// <summary>
+        /// Sign extends portion of data (low-order byte/word/long) to new size
+        /// </summary>
+        /// <param name="data"></param>
+        /// <param name="src_sz"></param>
+        /// <param name="new_sz"></param>
+        /// <returns></returns>
+        static uint SignExtend(uint data, Size src_sz, Size new_sz)
         {
-            // bit 15 = 1, fill upper 16 with ones
-            if ((data & 8000) == 0x1)
+            // read sign bit of source data
+            byte sign_bit = 0;
+            switch (src_sz)
             {
-                data &= 0xFFFF0000;
+                case Size.Byte:
+                    sign_bit = (byte)(data & 0x80);
+                    break;
+                case Size.Word:
+                    sign_bit = (byte)(data & 0x8000);
+                    break;
+                case Size.Long:
+                    sign_bit = (byte)(data & 0x8000_0000);
+                    break;
             }
-            // bit 15 = 0, fill upper 16 with zeros
-            if ((data & 8000) == 0x0)
+
+            // Sign extend to new_sz
+            switch (new_sz)
             {
-                data = (uint)data & ~0xFFFF0000;
+                case Size.Byte:
+                    throw new Exception("Cannot sign-extend to Byte");
+                case Size.Word:
+                    if (sign_bit == 1)
+                    {
+                        data &= 0xFF00;
+                    }
+                    else
+                    {
+                        data = (ushort)(data & ~0xFF00);
+                    }
+                    break;
+                case Size.Long:
+                    if (sign_bit == 1)
+                    {
+                        data &= 0xFFFF0000;
+                    }
+                    else
+                    {
+                        data &= ~0xFFFF0000;
+                    }
+                    break;
             }
+
             return data;
         }
 
@@ -1244,7 +1187,9 @@ namespace CFEmu
             ds.RamWrite(ds.A[7], ds.PC + retAddrOffset, Size.Long);     // PC <- (SP) (push RA to stack)
             ds.PC = (uint)(oldPc + disp + 2);                           // PC <- PC + dn
 
+            Console.ForegroundColor = ConsoleColor.Green;
             Console.WriteLine($"└─────BSR: 0x{oldPc:X8} -> 0x{ds.PC:X8}");
+            Console.ForegroundColor = ConsoleColor.White;
         }
 
         /// <summary>
@@ -1265,7 +1210,7 @@ namespace CFEmu
                     retAddr = ds.PC + 2;
                     break;
                 case AddressingMode.AddressRegisterIndirectWithDisplacement: //(d16,Ay)
-                    jmpAddr = ds.A[reg] + SignExtend32(extWords);
+                    jmpAddr = ds.A[reg] + SignExtend(extWords, Size.Word, Size.Long);
                     retAddr = ds.PC + 4;
                     break;
                 case AddressingMode.AddressRegisterIndirectWithScaledIndexAnd8bitDisplacement: //(d8,Ay,Xi)
@@ -1345,12 +1290,13 @@ namespace CFEmu
                     if (size == 0x01)
                     {
                         uint _val = ds.RamRead(data, Size.Long);
-                        N = (int)(_val & 0xFFFF) < 0;
-                        Z = (_val & 0xFFFF) == 0;
+                        N = (_val & 0x8000_0000) != 0;
+                        Z = (_val & 0xFFFF_FFFF) == 0;
                         Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tTST.W RAM[0x{data:X8}] neg:{N}, zero:{Z}");
                     }
                     break;
                 case AddressingMode.AddressRegisterDirect:
+                    throw new Exception("not valid am for CF TST");
                     if (size == 0x02) // test word
                     {
                         N = (ds.A[ea_reg] & 0xFFFF) < 0;
@@ -1361,7 +1307,7 @@ namespace CFEmu
                 case AddressingMode.DataRegisterDirect:
                     if (size == 0x00) // test byte
                     {
-                        N = (ds.D[ea_reg] & 0xFF) < 0;
+                        N = (ds.D[ea_reg] & 0x80) != 0;
                         Z = (ds.D[ea_reg] & 0xFF) == 0;
                         Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tTST.B D[{ea_reg}] neg:{N}, zero:{Z}");
                     }
@@ -1642,47 +1588,46 @@ namespace CFEmu
         /// <param name="dst_reg"></param>
         static void MOVEB(DeviceState ds, uint data, uint dst_reg, AddressingMode dst_am, uint dst_addr, uint size)
         {
-            if (dst_am == AddressingMode.AbsoluteLongData)
+            switch (dst_am)
             {
-                ds.RamWrite(dst_addr, ds.RamRead(dst_addr, Size.Byte) | data, Size.Byte);
-                Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tMOVEB 0x{(data & 0xFF):X8} to RAM[0x{dst_addr:X8}]");
-            }
-            else if (dst_am == AddressingMode.DataRegisterDirect)
-            {
-                // preserve upper 24bits and write lower 8 bits
-                ds.D[dst_reg] = (ds.D[dst_reg] & 0xFFFFFF00) | (ds.RamRead(data, Size.Long) & 0xFF);
-                Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tMOVEB 0x{(data & 0xFF):X8} to D[{dst_addr}]");
-            }
+                case AddressingMode.AbsoluteLongData:
+                    ds.RamWrite(dst_addr, data, Size.Byte);
+                    Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tMOVEB 0x{(data & 0xFF):X8} to RAM[0x{dst_addr:X8}]");
+                    break;
+                case AddressingMode.AddressRegisterIndirect:
+                    ds.RamWrite(ds.A[dst_reg], data, Size.Byte);
+                    break;
+                case AddressingMode.DataRegisterDirect:
+                    // preserve upper 24bits and write lower 8 bits
+                    //uint val = ds.RamRead(data, Size.Long);
+                    ds.D[dst_reg] = (ds.D[dst_reg] & 0xFFFFFF00) | (ds.RamRead(data,Size.Long) & 0xFF);
+                    Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tMOVEB 0x{(data & 0xFF):X8} to D[{dst_addr}]");
+                    break;
+                case AddressingMode.AddressRegisterIndirectWithPostIncrement:
+                    ds.RamWrite(ds.A[dst_reg], data, Size.Byte);
 
-
-            else if (dst_am == AddressingMode.AddressRegisterIndirectWithPostIncrement)
-            {
-                ds.RamWrite(ds.A[dst_reg], data, Size.Byte);
-
-                switch (size)
-                {
-                    case 0:
-                        if (dst_reg == 7) //SP case, 2 decremented
-                        {
+                    switch (size)
+                    {
+                        case 0:
+                            if (dst_reg == 7)  // SP case, inc by 2
+                            {
+                                ds.A[dst_reg] += 2;
+                            }
+                            else
+                            {
+                                ds.A[dst_reg] += 1;
+                            }
+                            break;
+                        case 1:
                             ds.A[dst_reg] += 2;
-                        }
-                        else
-                        {
-                            ds.A[dst_reg] += 1;
-                        }
-                        break;
-                    case 1:
-                        ds.A[dst_reg] += 2;
-                        break;
-                    case 2:
-                        ds.A[dst_reg] += 4;
-                        break;
-
-                }
-            }
-            else
-            {
-                throw new Exception("Unimplemented addressing mode in MOVEW");
+                            break;
+                        case 2:
+                            ds.A[dst_reg] += 4;
+                            break;
+                    }
+                    break;
+                default:
+                    throw new Exception("Unimplemented addressing mode in MOVEW");
             }
         }
 
@@ -1696,14 +1641,13 @@ namespace CFEmu
         {
             if (dst_am == AddressingMode.AbsoluteLongData)
             {
-                // RAM or ext EEPROM? Probably will have to check later, for now assume RAM
-                ds.RamWrite(dst_addr, ds.RamRead(dst_addr, Size.Word) | data, Size.Word);
+                ds.RamWrite(dst_addr, data, Size.Word);
                 Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tMOVEW 0x{(data & 0xFFFF):X8} to RAM[0x{dst_addr:X8}]");
             }
             else if (dst_am == AddressingMode.DataRegisterDirect)
             {
-                // preserve upper 16bits and write lower 16 bits
-                ds.D[dst_reg] = (ds.D[dst_reg] & 0xFFFF0000) | (ds.RamRead(data, Size.Word));
+                // preserve upper 16bits and write lower 16 bits to data register
+                ds.D[dst_reg] = (ds.D[dst_reg] & 0xFFFF0000) | (data & 0xFFFF);
                 Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tMOVEW 0x{(data & 0xFFFF):X8} to D[{dst_addr}]");
             }
             else
@@ -1836,7 +1780,7 @@ namespace CFEmu
 
                             Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tSUBQ 0x{data:X8} from A[{dst_reg}] ({ds.A[dst_reg]:X8}) -> {result:X8}");
 
-                            N = (ds.A[dst_reg] & 0x8000) == 1;
+                            N = (ds.A[dst_reg] & 0x8000) != 0;
                             Z = ds.A[dst_reg] == 0;
                             break;
                         case QMathOp.ADD:
@@ -1887,7 +1831,7 @@ namespace CFEmu
 
                             Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tSUBQ 0x{data:X8} from D[{dst_reg}] ({ds.D[dst_reg]:X8}) -> {dest - data:X8}");
 
-                            N = ((dest & negMsk) >> sz_shift)  == 1;
+                            N = ((dest & negMsk) >> sz_shift) != 0;
                             Z = dest == 0;
 
                             break;
@@ -1896,8 +1840,6 @@ namespace CFEmu
 
                             Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tADDQ 0x{data:X8} to D[{dst_reg}] ({ds.D[dst_reg]:X8}) -> {dest + data:X8}");
                             throw new Exception("addq unfinished");
-
-                            break;
                     }
                     break;
             }

@@ -1,5 +1,5 @@
 ﻿/*
-	NXP ColdFire CPU Emulator
+	NXP ColdFire v2/2M CPU Emulator
 	
 	Daniel Green (greend5@oregonstate.edu)
 	Created: 11/11/2026	
@@ -169,7 +169,7 @@ namespace CFEmu
 
         static void ApplyInitialPeriphState(DeviceState ds)
         {
-            ds.RamWrite(0x01fffb06, (uint)(0x6 << 0x7), Size.Byte); // PC 0x0A84
+            ds.RamWrite(0x01fffb06, 0x86, Size.Byte); // req'd by : PC 0x0A8e
         }
 
         static void Main(string[] args)
@@ -205,7 +205,7 @@ namespace CFEmu
                     ushort extA = (ushort)((ds.prog_rom[ds.PC + 2] << 8) | ds.prog_rom[ds.PC + 3]);
                     ushort extB = (ushort)((ds.prog_rom[ds.PC + 4] << 8) | ds.prog_rom[ds.PC + 5]);
 
-                    if (ds.PC == 0x1204)
+                    if (ds.PC == 0xAC6)
                     {
                         //ExportRAMContents(ds);
                         Console.WriteLine("!!! BREAK !!!");
@@ -412,9 +412,9 @@ namespace CFEmu
                         case 0xA:
                             break;
 
-                        // CMP / EOR
+                        // CMP / CMPA
                         case 0xB:
-                            CMPA_L(ds, opc, (uint)(extA << 16 | extB));
+                            CMP(ds, opc, (uint)(extA << 16 | extB));
                             continue;
 
                         // AND / MUL / ABCD / EXG
@@ -467,10 +467,10 @@ namespace CFEmu
              *  Decode Move
              */
             uint size = (uint)((opc & 0x3000) >> 12);
-            uint dst_reg = (uint)((opc & 0xE00) >> 9);       // bits 9-11
+            uint dst_reg = (uint)((opc & 0xE00) >> 9);        // bits 9-11
             uint dst_addr_mode = (uint)((opc & 0x01C0) >> 6); // bits 6-8
-            uint src_addr_mode = (uint)((opc & 0x38) >> 3);  // bits 3-5
-            uint src_reg = (uint)(opc & 0x7);                // bits 0-2
+            uint src_addr_mode = (uint)((opc & 0x38) >> 3);   // bits 3-5
+            uint src_reg = (uint)(opc & 0x7);                 // bits 0-2
             uint dst_addr = 0, data = 0;
 
             /*
@@ -705,7 +705,7 @@ namespace CFEmu
             Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tSUBA_L\tA[{addr_reg}] - 0x{extWords:X8} -> 0x{ds.A[addr_reg]:X8}");
             ds.PC += (uint)(extCnt * 2 + 4);
         }
-
+        
         /// <summary>
         /// Perform comparison and update condition codes (does not write back to mem/reg)
         /// </summary>
@@ -713,80 +713,63 @@ namespace CFEmu
         /// <param name="opc"></param>
         /// <param name="extA"></param>
         /// <exception cref="Exception"></exception>
-        static void CMPA_L(DeviceState ds, ushort opc, uint extA)
+        static void CMP(DeviceState ds, ushort opc, uint extA)
         {
-            ushort ea_mode = (ushort)((opc & 0x0038) >> 3);
-            ushort ea_reg = (ushort)(opc & 0x7);
+            ushort src_mode = (ushort)((opc & 0x0038) >> 3); // src mode 
+            ushort src_reg = (ushort)(opc & 0x7);            // src reg (ea_reg)
             ushort opmode = (ushort)((opc & 0x1C0) >> 6);
-            ushort addr_reg = (ushort)((opc & 0xE00) >> 9);
+            ushort dest_reg = (ushort)((opc & 0xE00) >> 9); // dst reg Dx
 
-            uint lw_pc_offset = 0;
-
-            (AddressingMode am, uint extWords, int extCnt) = GetAddrModeAndExtWordCount(ea_mode, ea_reg, 0, extA, 0);
+            (AddressingMode am, uint extWords, int extCnt) = GetAddrModeAndExtWordCount(src_mode, src_reg, 0, extA, 0);
 
             bool N = false, Z = false, V = false, C = false;
-            uint res = 0;
+            uint res = 0, dest_sign_bit = 0;
+
+            uint cmp_sz_msk = 0, sign_bit_msk = 0;
+            switch (opmode)
+            {
+                case 0:
+                    cmp_sz_msk = 0xFF;
+                    sign_bit_msk = 0x80;
+                    break;
+                case 1:
+                    cmp_sz_msk = 0xFFFF;
+                    sign_bit_msk = 0x8000;
+                    break;
+                case 2:
+                    cmp_sz_msk = 0xFFFFFFFF;
+                    sign_bit_msk = 0x8000_0000;
+                    break;
+                default:
+                    throw new Exception("unimplemented opmode in CMP");
+            }
 
             switch (am)
             {
                 case AddressingMode.DataRegisterDirect:
-                    switch (opmode)
-                    {
-                        case 7: // <ea>y CMP Dx -> Dx, Data Register used as dest
-                            res = ds.A[addr_reg] - ds.D[ea_reg];
-                            uint dest_sign_bit = ds.A[addr_reg] & 0x8000_0000;
-
-                            Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tCMPA_L A[{addr_reg}] - D[{ea_reg}]");
-
-                            N = (int)(res & 0xFFFFFFFF) < 0;
-                            Z = (int)(res & 0xFFFFFFFF) == 0;
-                            V = ((ds.A[addr_reg] ^ ds.D[ea_reg]) & (ds.A[addr_reg] ^ res) & dest_sign_bit) != 0;
-                            C = ds.A[addr_reg] < ds.D[ea_reg];
-                            break;
-                        default:
-                            throw new Exception("Unimplemented opmode encountered in CMPA_L");
-                    }
+                    res = (ds.D[dest_reg] & cmp_sz_msk) - (ds.D[src_reg] & cmp_sz_msk);
+                    dest_sign_bit = ds.D[dest_reg] & sign_bit_msk;
+                    V = ((ds.D[dest_reg] ^ ds.D[src_reg]) & (ds.D[dest_reg] ^ res) & dest_sign_bit) != 0;
+                    C = ds.D[dest_reg] < ds.D[src_reg];
                     break;
                 case AddressingMode.AddressRegisterDirect:
-                    switch (opmode)
-                    {
-                        case 7:
-                            res = ds.A[addr_reg] - ds.A[ea_reg];
-                            uint dest_sign_bit = ds.A[addr_reg] & 0x8000_0000;
-
-                            Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tCMPA_L A[{addr_reg}] - A[{ea_reg}]");
-
-                            N = (int)(res & 0xFFFFFFFF) < 0;
-                            Z = (int)(res & 0xFFFFFFFF) == 0;
-                            V = ((ds.A[addr_reg] ^ ds.A[ea_reg]) & (ds.A[addr_reg] ^ res) & dest_sign_bit) != 0;
-                            C = ds.A[addr_reg] < ds.A[ea_reg];
-
-                            break;
-                    }
+                    res = (ds.A[dest_reg] & cmp_sz_msk) - (ds.A[src_reg] & cmp_sz_msk);
+                    dest_sign_bit = ds.A[dest_reg] & sign_bit_msk;
+                    V = ((ds.A[dest_reg] ^ ds.A[src_reg]) & (ds.A[dest_reg] ^ res) & dest_sign_bit) != 0;
+                    C = ds.A[dest_reg] < ds.A[src_reg];
                     break;
                 case AddressingMode.ImmediateData:
-                    switch (opmode)
-                    {
-                        case 0x2:
-                            res = ds.D[addr_reg] - extWords;
 
-                            uint dest_sign_bit = ds.A[addr_reg] & 0x8000_0000;
-
-                            Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tCMPA_L A[{addr_reg}] - A[{ea_reg}]");
-
-                            N = (int)(res & 0xFFFFFFFF) < 0;
-                            Z = (int)(res & 0xFFFFFFFF) == 0;
-                            V = ((ds.D[addr_reg] ^ extWords) & (ds.D[addr_reg] ^ res) & dest_sign_bit) != 0;
-                            C = ds.D[addr_reg] < extWords;
-                            lw_pc_offset = 2;
-                            break;
-                    }
                     break;
                 default:
-                    throw new Exception("Unimplemented am CMPA_L");
+                    throw new Exception("unimplemented am in CMP");
             }
+
+            N = (int)(res & cmp_sz_msk) < 0;
+            Z = (int)(res & cmp_sz_msk) == 0;
+
             UpdateSREG(ds, negative: N, zero: Z, overflow: V, carry: C);
-            ds.PC += (uint)((extCnt * 2) + 2 + lw_pc_offset);
+            ds.PC += (uint)((extCnt * 2) + 2);
         }
 
         /// <summary>
@@ -1472,10 +1455,10 @@ namespace CFEmu
             }
             else
             {
+                ds.PC += 2;
                 Console.ForegroundColor = ConsoleColor.Yellow;
                 Console.WriteLine($"└-xxx─BCC:{bc} 0x{oldPc:X8} -> 0x{ds.PC:X8}");
                 Console.ForegroundColor = ConsoleColor.White;
-                ds.PC += 2;
             }
         }
 
@@ -1667,7 +1650,7 @@ namespace CFEmu
             else if (dst_am == AddressingMode.DataRegisterDirect)
             {
                 // preserve upper 24bits and write lower 8 bits
-                ds.D[dst_reg] = (ds.D[dst_reg] & 0xFFFFFF00) | (data & 0xFF);
+                ds.D[dst_reg] = (ds.D[dst_reg] & 0xFFFFFF00) | (ds.RamRead(data, Size.Long) & 0xFF);
                 Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tMOVEB 0x{(data & 0xFF):X8} to D[{dst_addr}]");
             }
 
@@ -1696,8 +1679,6 @@ namespace CFEmu
                         break;
 
                 }
-
-
             }
             else
             {

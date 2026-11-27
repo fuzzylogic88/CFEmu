@@ -2,11 +2,51 @@
 {
     public static class CFTypes
     {
-        public class DeviceState(string? progRom, string? suppRom, bool stepInstruction)
-        {
-            public readonly byte[] prog_rom = progRom == null ? [] : File.ReadAllBytes(progRom); // 4MB program ROM
-            public readonly byte[] supp_rom = suppRom == null ? [] : File.ReadAllBytes(suppRom); // 8Kbit / 1Kbyte external EEPROM
+        public class DeviceState
+        { 
+            public DeviceState(string? progRom, string? suppRom, bool stepInstruction)
+            {
+                step_instruction = stepInstruction;
 
+                // 4MB program ROM
+                if (!string.IsNullOrEmpty(progRom))
+                {
+                    if (File.Exists(progRom))
+                    {
+                        prog_rom = File.ReadAllBytes(progRom);
+                    }
+                    else
+                    {
+                        prog_rom = Convert.FromHexString(progRom);
+                    }
+                }
+                else
+                {
+                    Console.WriteLine("[!] No program data loaded.");
+                }
+
+                // 8Kbit / 1Kbyte external EEPROM)
+                if (!string.IsNullOrEmpty(suppRom))
+                {
+                    if (File.Exists(suppRom))
+                    {
+                        supp_rom = File.ReadAllBytes(suppRom);
+                    }
+                    else
+                    {
+                        supp_rom = Convert.FromHexString(suppRom);
+                    }
+                }
+                else
+                {
+                    Console.WriteLine("[!] No supplimentary ROM data loaded.");
+                }
+            }
+
+            public readonly byte[] prog_rom = new byte[256];
+            public readonly byte[] supp_rom = new byte[256];
+
+            private bool step_instruction;
             public bool CPU_HALT = false;
 
             public int user_stack_ptr = 0;
@@ -14,7 +54,7 @@
             public uint PC = 0;
 
             // 16bit sreg 0-7: user byte, 8-15: system byte
-            public ushort sreg = 0b00000000_00000000;
+            public ushort SREG = 0b00000000_00000000;
 
             // GPR D7-D0, A7-A0 (section 1-2)
             public uint[] D = new uint[8]; // D0-D7
@@ -40,7 +80,6 @@
 
             public uint perihph_base = 0x01FFE000;
             public uint perihph_end = 0x01FFFFFF;
-
 
             public uint RamRead(uint addr, Size sz)
             {
@@ -89,20 +128,31 @@
             }
 
             // Reset Exception : Section 8-6
-            public void Reset()
+            public void Reset(ushort? sreg = 0x2000, bool setCREG = true, uint? pc = 0x400)
             {
-                sreg = 0x2000;                          // set supervisor mode (S=1, M=0)
-                interrupt_mask = 0x7;                   // interrupt priority level $7 (111)
-                ControlRegisters[0x804] =
-                    (uint)progRom[0x0] << 24 |
-                    (uint)progRom[0x1] << 16 |
-                    (uint)progRom[0x2] << 8 |
-                    progRom[0x3];
+                if (sreg.HasValue)
+                {
+                    SREG = sreg.Value;                  // default: set supervisor mode (S=1, M=0)
+                }                       
 
-                PC = 0x400;
+                interrupt_mask = 0x7;                   // interrupt priority level $7 (111)
+
+                if (setCREG)
+                {
+                    ControlRegisters[0x804] =
+                        (uint)prog_rom[0x0] << 24 |
+                        (uint)prog_rom[0x1] << 16 |
+                        (uint)prog_rom[0x2] << 8 |
+                        prog_rom[0x3];
+                }
+
+                if (pc.HasValue)
+                {
+                    PC = pc.Value;
+                }
 
                 // prefetch three words? // 
-                Console.WriteLine("CPU reset.");
+                Console.WriteLine($"CPU reset: PC: 0x{PC:X8}, SREG: 0x{sreg:X8}, setCREG:{setCREG}, Int msk: 0x{interrupt_mask:X4}");
             }
 
             private readonly int clockDelayMs = 0;
@@ -118,7 +168,7 @@
                 {
                     while (clock_enabled)
                     {
-                        if (stepInstruction)
+                        if (step_instruction)
                         {
                             Console.WriteLine("- press a key -");
                             Console.ReadKey();

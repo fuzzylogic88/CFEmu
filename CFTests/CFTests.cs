@@ -61,8 +61,16 @@ namespace CFEmu
         [TestClass]
         public class InstructionTests
         {
+            [TestMethod]
+            public void TestHalt()
+            {
+                // pad to 64 bits for opc/extA/extB read during decode
+                DeviceState ds = new("4AC8000000000000", string.Empty, false);
+                ds.Reset(pc: 0, setCREG: false);
 
+                CFMain.DecodeAndExecuteAtPC(ds);
+                Assert.IsTrue(ds.CPU_HALT);
+            }
         }
-      
     }
 }

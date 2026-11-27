@@ -9,7 +9,7 @@ using static CFEmu.CFTypes;
 
 namespace CFEmu
 {
-    internal class CFMain
+    public class CFMain
     {
         public static bool STEP_INSTRUCTION = false;    // TRUE to single-step through instructions
 
@@ -56,251 +56,7 @@ namespace CFEmu
                     // Apply any required modifications to peripheral address space before current PC is executed
                     ApplyPeriphState(ds);
 
-                    ushort inst = 0;
-
-                    // combine the two bytes into a single 16bit opcode & operand
-                    ushort opc = (ushort)((ds.prog_rom[ds.PC] << 8) | ds.prog_rom[ds.PC + 1]);
-                    ushort extA = (ushort)((ds.prog_rom[ds.PC + 2] << 8) | ds.prog_rom[ds.PC + 3]);
-                    ushort extB = (ushort)((ds.prog_rom[ds.PC + 4] << 8) | ds.prog_rom[ds.PC + 5]);
-
-                    if (ds.PC == 0xACA)
-                    {
-                        //ExportRAMContents(ds);
-                        Console.WriteLine("!!! BREAK !!!");
-                    }
-
-                    // determine instruction family by top nibble value 
-                    ushort instr_family = (ushort)((opc & 0xF000) >> 12);
-
-                    switch (instr_family)
-                    {
-                        // bit manip
-                        case 0:
-                            ushort _static = (ushort)((opc & 0x0800) >> 11);
-                            ushort _test = (ushort)((opc & 0x00C0) >> 6);
-                            switch (_test)
-                            {
-                                case 0x0: // BTST
-                                    switch (_static) 
-                                    {
-                                        case 1:
-                                            BTST(ds, opc, extA, true);
-                                            continue;
-                                        case 0:
-                                            BTST(ds, opc, extA, false);
-                                            continue;
-                                    }
-                                    break;
-                            }
-                            break;
-
-                        case 1: // move byte       
-                        case 2: // movea.l (long/32-bit/4-byte) 
-                        case 3: // move.w (word)
-                            MOVE_Decode(ds, opc, extA, extB);
-                            continue;
-
-                        // misc.
-                        case 4:
-
-                            inst = (ushort)((opc & 0xFF80) >> 7);
-                            ushort instb = (ushort)(opc & 0xFFC0);
-
-                            switch (inst)
-                            {
-                                case 0x0084:
-                                case 0x0085: // clr_L
-                                    CLR(ds, opc, extA, extB);
-                                    continue;
-                                case 0x008D:
-                                    if (instb == 0x4680)
-                                    {
-                                        NOT(ds, opc);
-                                    }
-                                    else if (instb == 0x46C0)
-                                    {
-                                        Move_To_SR(ds, extA);
-                                    }
-                                    continue;
-                                case 0x009C:
-                                    // Look back to opcode to discern between similar-looking instructions
-                                    instb = (ushort)(opc & 0xFFF8);
-                                    switch (instb)
-                                    {
-                                        case 0x4E50:
-                                            LINKW(ds, opc, extA);
-                                            continue;
-                                        case 0x4E7A:
-                                        case 0x4E78:
-                                            MOVEC(ds, opc, extA);
-                                            continue;
-                                        case 0x4E58:
-                                            UNLK(ds, opc);
-                                            continue;
-                                        case 0x4E70:
-                                            RTS(ds);
-                                            continue;
-                                    }
-                                    continue;
-                                case 0x0090:
-                                    PEA(ds, opc, extA, extB);
-                                    continue;
-                                case 0x0093:
-                                    EXT(ds, opc);  // EXT / EXTB
-                                    continue;
-                                case 0x0091: // reg->mem movem_l
-                                case 0x0099: // mem->reg movem_l
-                                    MOVEM_L(ds, opc, extA, extB);
-                                    continue;
-                                case 0x0094:
-                                case 0x0095:
-
-                                    // check for halt outright
-                                    if (opc == 0x4AC8)
-                                    {
-                                        HALT(ds);
-                                        continue;
-                                    }
-
-                                    uint instc = (ushort)((opc & 0xFFC0) >> 6);
-                                    switch (instc)
-                                    {
-                                        case 0x128: // tst.b
-                                        case 0x129: // tst.w
-                                        case 0x12B: // tst.l
-                                            TST(ds, opc, extA, extB);
-                                            break;
-                                        default:
-                                            throw new Exception("Unimplemented instruction");
-                                    }
-                                    continue;
-                                case 0x009D:
-                                    JSR(ds, opc, extA, extB);
-                                    continue;
-                                case 0x0083:
-                                case 0x009F:
-                                case 0x0087:
-                                    LEA(ds, opc, extA, extB);
-                                    continue;
-                                default:
-                                    throw new Exception("Unimplemented instruction");
-                            }
-
-                        // ADDQ/SUBQ/Scc/DBcc/TRAPc c
-                        case 5:
-                            inst = (ushort)((opc & 0x0100) >> 8); // bit 8 determines SUBQ/ADDQ
-                            switch (inst)
-                            {
-                                case 1:
-                                    // SUBQ
-                                    QUICK_MATH(ds, opc, QMathOp.SUBRACT);
-                                    continue;
-                                case 0:
-                                    // ADDQ
-                                    QUICK_MATH(ds, opc, QMathOp.ADD);
-                                    continue;
-                            }
-                            break;
-
-                        // Bcc / BSR / BRA
-                        case 6:
-                            inst = (ushort)((opc & 0x0F00) >> 8);
-
-                            if (inst == 0x0) // BRA
-                            {
-                                BRA(ds, opc, extA, extB);
-                                continue;
-                            }
-                            else if (inst == 0x1) // BSR
-                            {
-                                BSR(ds, opc, extA, extB);
-                                continue;
-                            }
-                            else // bits 8-11 are the 'condition code' for BCC
-                            {
-                                BranchConditions bc = BranchConditions.Unknown;
-                                bc = inst switch
-                                {
-                                    0x2 => BranchConditions.High,
-                                    0x3 => BranchConditions.LowerOrSame,
-                                    0x4 => BranchConditions.CarryClear,
-                                    0x5 => BranchConditions.CarrySet,
-                                    0x6 => BranchConditions.NotEqual,
-                                    0x7 => BranchConditions.Equal,
-                                    0x8 => BranchConditions.OverflowClear,
-                                    0x9 => BranchConditions.OverflowSet,
-                                    0xD => BranchConditions.LessThan,
-                                    0xA => BranchConditions.Plus,
-                                    0xB => BranchConditions.Minus,
-                                    0xC => BranchConditions.GreaterOrEqual,
-                                    0xE => BranchConditions.GreaterThan,
-                                    0xF => BranchConditions.LessOrEqual,
-                                    _ => throw new Exception("Unexpected branch condition case encountered for BCC")
-                                };
-                                BCC(ds, bc, opc, extA);
-                            }
-                            continue;
-
-                        // moveq (quick, data register)
-                        case 7:
-                            QUICK_MOVE(ds, opc, QMoveOp.MOVEQ);
-                            continue;
-
-                        // OR / DIV / SBCD
-                        case 8:
-                            OR_L(ds, opc, (uint)(extA << 16 | extB));
-                            continue;
-
-                        // SUB / SUBA / SUBX
-                        case 9:
-                            inst = (ushort)((opc & 0x1C0) >> 6);
-                            switch (inst)
-                            {
-                                case 0b011:
-                                    // suba_w
-                                    break;
-                                case 0b111:
-                                    SUBA_L(ds, opc, (uint)(extA << 16 | extB));
-                                    break;
-                                default: // 0-010
-                                    SUB(ds, opc, extA, extB);
-                                    break;
-                            }
-
-                            continue;
-
-                        // Unassigned / reserved
-                        case 0xA:
-                            break;
-
-                        // CMP / CMPA
-                        case 0xB:
-                            CMP(ds, opc, (uint)(extA << 16 | extB));
-                            continue;
-
-                        // AND / MUL / ABCD / EXG
-                        case 0xC:
-                            AND_L(ds, opc, (uint)(extA << 16 | extB));
-                            continue;
-
-                        // ADD / ADDX
-                        case 0xD:
-                            ADD_L(ds, opc, (uint)(extA << 16 | extB));
-                            continue;
-
-                        // Shift / Rotate / Bit field
-                        case 0xE:
-                            LSHIFT(ds, opc, extA, extB);
-                            break;
-
-                        // Coprocessor interface / MC68040 and CPU32 extensions
-                        case 0xF:
-                            break;
-                        default:
-                            Console.WriteLine($"Illegal instruction: 0x{opc:X4}");
-                            ds.CPU_HALT = true;
-                            continue;
-                    }
+                    DecodeAndExecuteAtPC(ds);
                 }
                 catch (Exception ex)
                 {
@@ -313,6 +69,262 @@ namespace CFEmu
             Console.WriteLine("CPU Halted. Press a key to exit.");
             Console.ReadKey();
         }
+
+        /// <summary>
+        /// Given a device state, decodes and executes instruction at current PC value.
+        /// No returns, but incoming DeviceState is modified as instruction requires.
+        /// </summary>
+        /// <param name="ds"></param>
+        /// <exception cref="Exception"></exception>
+        public static void DecodeAndExecuteAtPC(DeviceState ds)
+        {
+            ushort inst = 0;
+
+            // combine the two bytes into a single 16bit opcode & operand
+            ushort opc = (ushort)((ds.prog_rom[ds.PC] << 8) | ds.prog_rom[ds.PC + 1]);
+            ushort extA = (ushort)((ds.prog_rom[ds.PC + 2] << 8) | ds.prog_rom[ds.PC + 3]);
+            ushort extB = (ushort)((ds.prog_rom[ds.PC + 4] << 8) | ds.prog_rom[ds.PC + 5]);
+
+            if (ds.PC == 0xACA)
+            {
+                //ExportRAMContents(ds);
+                Console.WriteLine("!!! BREAK !!!");
+            }
+
+            // determine instruction family by top nibble value 
+            ushort instr_family = (ushort)((opc & 0xF000) >> 12);
+
+            switch (instr_family)
+            {
+                // bit manip
+                case 0:
+                    ushort _static = (ushort)((opc & 0x0800) >> 11);
+                    ushort _test = (ushort)((opc & 0x00C0) >> 6);
+                    switch (_test)
+                    {
+                        case 0x0: // BTST
+                            switch (_static)
+                            {
+                                case 1:
+                                    BTST(ds, opc, extA, true);
+                                    return;
+                                case 0:
+                                    BTST(ds, opc, extA, false);
+                                    return;
+                            }
+                            break;
+                    }
+                    break;
+
+                case 1: // move byte       
+                case 2: // movea.l (long/32-bit/4-byte) 
+                case 3: // move.w (word)
+                    MOVE_Decode(ds, opc, extA, extB);
+                    return;
+
+                // misc.
+                case 4:
+
+                    inst = (ushort)((opc & 0xFF80) >> 7);
+                    ushort instb = (ushort)(opc & 0xFFC0);
+
+                    switch (inst)
+                    {
+                        case 0x0084:
+                        case 0x0085: // clr_L
+                            CLR(ds, opc, extA, extB);
+                            return;
+                        case 0x008D:
+                            if (instb == 0x4680)
+                            {
+                                NOT(ds, opc);
+                            }
+                            else if (instb == 0x46C0)
+                            {
+                                Move_To_SR(ds, extA);
+                            }
+                            return;
+                        case 0x009C:
+                            // Look back to opcode to discern between similar-looking instructions
+                            instb = (ushort)(opc & 0xFFF8);
+                            switch (instb)
+                            {
+                                case 0x4E50:
+                                    LINKW(ds, opc, extA);
+                                    return;
+                                case 0x4E7A:
+                                case 0x4E78:
+                                    MOVEC(ds, opc, extA);
+                                    return;
+                                case 0x4E58:
+                                    UNLK(ds, opc);
+                                    return;
+                                case 0x4E70:
+                                    RTS(ds);
+                                    return;
+                            }
+                            return;
+                        case 0x0090:
+                            PEA(ds, opc, extA, extB);
+                            return;
+                        case 0x0093:
+                            EXT(ds, opc);  // EXT / EXTB
+                            return;
+                        case 0x0091: // reg->mem movem_l
+                        case 0x0099: // mem->reg movem_l
+                            MOVEM_L(ds, opc, extA, extB);
+                            return;
+                        case 0x0094:
+                        case 0x0095:
+
+                            // check for halt outright
+                            if (opc == 0x4AC8)
+                            {
+                                HALT(ds);
+                                return;
+                            }
+
+                            uint instc = (ushort)((opc & 0xFFC0) >> 6);
+                            switch (instc)
+                            {
+                                case 0x128: // tst.b
+                                case 0x129: // tst.w
+                                case 0x12B: // tst.l
+                                    TST(ds, opc, extA, extB);
+                                    break;
+                                default:
+                                    throw new Exception("Unimplemented instruction");
+                            }
+                            return;
+                        case 0x009D:
+                            JSR(ds, opc, extA, extB);
+                            return;
+                        case 0x0083:
+                        case 0x009F:
+                        case 0x0087:
+                            LEA(ds, opc, extA, extB);
+                            return;
+                        default:
+                            throw new Exception("Unimplemented instruction");
+                    }
+
+                // ADDQ/SUBQ/Scc/DBcc/TRAPc c
+                case 5:
+                    inst = (ushort)((opc & 0x0100) >> 8); // bit 8 determines SUBQ/ADDQ
+                    switch (inst)
+                    {
+                        case 1:
+                            // SUBQ
+                            QUICK_MATH(ds, opc, QMathOp.SUBRACT);
+                            return;
+                        case 0:
+                            // ADDQ
+                            QUICK_MATH(ds, opc, QMathOp.ADD);
+                            return;
+                    }
+                    break;
+
+                // Bcc / BSR / BRA
+                case 6:
+                    inst = (ushort)((opc & 0x0F00) >> 8);
+
+                    if (inst == 0x0) // BRA
+                    {
+                        BRA(ds, opc, extA, extB);
+                        return;
+                    }
+                    else if (inst == 0x1) // BSR
+                    {
+                        BSR(ds, opc, extA, extB);
+                        return;
+                    }
+                    else // bits 8-11 are the 'condition code' for BCC
+                    {
+                        BranchConditions bc = BranchConditions.Unknown;
+                        bc = inst switch
+                        {
+                            0x2 => BranchConditions.High,
+                            0x3 => BranchConditions.LowerOrSame,
+                            0x4 => BranchConditions.CarryClear,
+                            0x5 => BranchConditions.CarrySet,
+                            0x6 => BranchConditions.NotEqual,
+                            0x7 => BranchConditions.Equal,
+                            0x8 => BranchConditions.OverflowClear,
+                            0x9 => BranchConditions.OverflowSet,
+                            0xD => BranchConditions.LessThan,
+                            0xA => BranchConditions.Plus,
+                            0xB => BranchConditions.Minus,
+                            0xC => BranchConditions.GreaterOrEqual,
+                            0xE => BranchConditions.GreaterThan,
+                            0xF => BranchConditions.LessOrEqual,
+                            _ => throw new Exception("Unexpected branch condition case encountered for BCC")
+                        };
+                        BCC(ds, bc, opc, extA);
+                    }
+                    return;
+
+                // moveq (quick, data register)
+                case 7:
+                    QUICK_MOVE(ds, opc, QMoveOp.MOVEQ);
+                    return;
+
+                // OR / DIV / SBCD
+                case 8:
+                    OR_L(ds, opc, (uint)(extA << 16 | extB));
+                    return;
+
+                // SUB / SUBA / SUBX
+                case 9:
+                    inst = (ushort)((opc & 0x1C0) >> 6);
+                    switch (inst)
+                    {
+                        case 0b011:
+                            // suba_w
+                            break;
+                        case 0b111:
+                            SUBA_L(ds, opc, (uint)(extA << 16 | extB));
+                            break;
+                        default: // 0-010
+                            SUB(ds, opc, extA, extB);
+                            break;
+                    }
+
+                    return;
+
+                // Unassigned / reserved
+                case 0xA:
+                    break;
+
+                // CMP / CMPA
+                case 0xB:
+                    CMP(ds, opc, (uint)(extA << 16 | extB));
+                    return;
+
+                // AND / MUL / ABCD / EXG
+                case 0xC:
+                    AND_L(ds, opc, (uint)(extA << 16 | extB));
+                    return;
+
+                // ADD / ADDX
+                case 0xD:
+                    ADD_L(ds, opc, (uint)(extA << 16 | extB));
+                    return;
+
+                // Shift / Rotate / Bit field
+                case 0xE:
+                    LSHIFT(ds, opc, extA, extB);
+                    break;
+
+                // Coprocessor interface / MC68040 and CPU32 extensions
+                case 0xF:
+                    break;
+                default:
+                    Console.WriteLine($"Illegal instruction: 0x{opc:X4}");
+                    ds.CPU_HALT = true;
+                    return;
+            }
+        }
+
 
         /// <summary>
         /// Sign-extend (EXT / EXTB)
@@ -1329,10 +1341,10 @@ namespace CFEmu
             uint oldPc = ds.PC;
 
             // read sreg bits
-            ushort Z = (ushort)((ds.sreg & 0x4) >> 2);
-            ushort N = (ushort)((ds.sreg & 0x8) >> 3);
-            ushort V = (ushort)((ds.sreg & 0x2) >> 1);
-            ushort C = (ushort)(ds.sreg & 0x1);
+            ushort Z = (ushort)((ds.SREG & 0x4) >> 2);
+            ushort N = (ushort)((ds.SREG & 0x8) >> 3);
+            ushort V = (ushort)((ds.SREG & 0x2) >> 1);
+            ushort C = (ushort)(ds.SREG & 0x1);
 
             // bcc tests: section 4-13
             switch (bc)
@@ -1532,7 +1544,7 @@ namespace CFEmu
         static void MOVEC(DeviceState ds, ushort op, ushort extA)
         {
             ushort mode_msk = 0x2000;
-            bool supervisor_mode = (mode_msk & ds.sreg) != 0;
+            bool supervisor_mode = (mode_msk & ds.SREG) != 0;
 
             if (supervisor_mode)
             {
@@ -1727,11 +1739,11 @@ namespace CFEmu
         static void Move_To_SR(DeviceState ds, ushort operand)
         {
             ushort mode_msk = 0x2000;
-            bool supervisor_mode = (mode_msk & ds.sreg) != 0;
+            bool supervisor_mode = (mode_msk & ds.SREG) != 0;
 
             if (supervisor_mode)
             {
-                ds.sreg = operand;
+                ds.SREG = operand;
                 Console.WriteLine($"PC: 0x{ds.PC:X8}\t|\tMove to SR: 0x{operand:X8}");
             }
 
@@ -1899,66 +1911,66 @@ namespace CFEmu
 
             if (carry.HasValue)
             {
-                if (carry.Value) ds.sreg |= 0x1;
-                else   ds.sreg &= 0xFFFE; // clear bit 0 (&= ~0x1)
+                if (carry.Value) ds.SREG |= 0x1;
+                else   ds.SREG &= 0xFFFE; // clear bit 0 (&= ~0x1)
             }
             if (overflow.HasValue)
             {
-                if (overflow.Value) ds.sreg |= 0x2;
-                else ds.sreg &= 0xFFFD; // clear bit 1 (&= ~0x2)
+                if (overflow.Value) ds.SREG |= 0x2;
+                else ds.SREG &= 0xFFFD; // clear bit 1 (&= ~0x2)
             }
             if (zero.HasValue)
             {
-                if (zero.Value) ds.sreg |= 0x4;
-                else ds.sreg &= 0xFFFB; // clear bit 2 (&= ~0x4)
+                if (zero.Value) ds.SREG |= 0x4;
+                else ds.SREG &= 0xFFFB; // clear bit 2 (&= ~0x4)
             }
             if (negative.HasValue)
             {
-                if (negative.Value) ds.sreg |= 0x8;
-                else ds.sreg &= 0xFFF7; // clear bit 3 (&= ~0x8)
+                if (negative.Value) ds.SREG |= 0x8;
+                else ds.SREG &= 0xFFF7; // clear bit 3 (&= ~0x8)
             }
             if (extend.HasValue)
             {
-                if (extend.Value) ds.sreg |= 0x10;
-                else ds.sreg &= 0xFFEF; // clear bit 4 (&= ~0x10)
+                if (extend.Value) ds.SREG |= 0x10;
+                else ds.SREG &= 0xFFEF; // clear bit 4 (&= ~0x10)
             }
 
             // bits 5-7 are reserved
 
             if (intPriLow.HasValue)
             {
-                if (intPriLow.Value) ds.sreg |= 0x80;
-                else ds.sreg &= 0xFF7F; // clear bit 7 (&= ~0x80)
+                if (intPriLow.Value) ds.SREG |= 0x80;
+                else ds.SREG &= 0xFF7F; // clear bit 7 (&= ~0x80)
             }
             if (intPriMid.HasValue)
             {
-                if (intPriMid.Value) ds.sreg |= 0x100;
-                else ds.sreg &= 0xFEFF; // clear bit 8 (&= ~0x100)
+                if (intPriMid.Value) ds.SREG |= 0x100;
+                else ds.SREG &= 0xFEFF; // clear bit 8 (&= ~0x100)
             }
             if (intPriHigh.HasValue)
             {
-                if (intPriHigh.Value) ds.sreg |= 0x200;
-                else ds.sreg &= 0xFDFF; // clear bit 9 (&= ~0x200)
+                if (intPriHigh.Value) ds.SREG |= 0x200;
+                else ds.SREG &= 0xFDFF; // clear bit 9 (&= ~0x200)
             }
             if (stackSelect.HasValue)
             {
-                if (stackSelect.Value) ds.sreg |= 0x400;
-                else ds.sreg &= 0xFBFF; // clear bit 10 (&= ~0x400)
+                if (stackSelect.Value) ds.SREG |= 0x400;
+                else ds.SREG &= 0xFBFF; // clear bit 10 (&= ~0x400)
             }
             if (supervisorState.HasValue)
             {
-                if (supervisorState.Value) ds.sreg |= 0x800;
-                else ds.sreg &= 0xF7FF; // clear bit 11 (&= ~0x800)
+                if (supervisorState.Value) ds.SREG |= 0x800;
+                else ds.SREG &= 0xF7FF; // clear bit 11 (&= ~0x800)
             }
             if (traceOnChange.HasValue)
             {
-                if (traceOnChange.Value) ds.sreg |= 0x1000;
-                else ds.sreg &= 0xEFFF; // clear bit 12 (&= ~0x1000)
+                if (traceOnChange.Value) ds.SREG |= 0x1000;
+                else ds.SREG &= 0xEFFF; // clear bit 12 (&= ~0x1000)
             }
             if (traceEnable.HasValue)
             {
-                if (traceEnable.Value) ds.sreg |= 0x2000;
-                else ds.sreg &= 0xDFFF; // clear bit 13 (&= ~0x2000)
+                if (traceEnable.Value) ds.SREG |= 0x2000;
+                else ds.SREG &= 0xDFFF; // clear bit 13 (&= ~0x2000)
             }
         }
 

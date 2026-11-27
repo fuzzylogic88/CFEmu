@@ -2,3 +2,5 @@
 /.vs
 /CFEmu/bin
 /CFEmu/obj
+/CFTests/bin/Debug/net10.0
+/CFTests/obj

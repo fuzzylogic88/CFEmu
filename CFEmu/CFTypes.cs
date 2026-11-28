@@ -170,7 +170,6 @@
                     {
                         if (step_instruction)
                         {
-                            Console.WriteLine("- press a key -");
                             Console.ReadKey();
                         }
                         else
@@ -233,7 +232,12 @@
             /// <summary>
             /// 32-bit value
             /// </summary>
-            Long
+            Long,
+
+            /// <summary>
+            /// A default value, used for peripheral memory changes
+            /// </summary>
+            Unknown
         }
 
         public enum BranchConditions : ushort

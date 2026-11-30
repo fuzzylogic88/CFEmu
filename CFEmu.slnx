@@ -1,4 +1,5 @@
 <Solution>
   <Project Path="CFEmu/CFEmu.csproj" />
+  <Project Path="CFEmu_UI/CFEmu_UI.csproj" Id="2a023900-6e41-4048-b8b4-da129888c3e7" />
   <Project Path="CFTests/CFTests.csproj" Id="86ea8c79-730b-4836-8d1a-1146651c4cbc" />
 </Solution>

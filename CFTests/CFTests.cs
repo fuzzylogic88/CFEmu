@@ -1,4 +1,5 @@
 ﻿
+using System.Text;
 using static CFEmu.CFTypes;
 
 namespace CFEmu
@@ -15,7 +16,7 @@ namespace CFEmu
             [TestMethod]
             public void RamRW()
             {
-                DeviceState ds = new(null, null, false);
+                DeviceState ds = new(new byte[0], new byte[0], false);
 
                 // write long
                 ds.RamWrite(0, 0xFEDCBA98, Size.Long);
@@ -65,7 +66,7 @@ namespace CFEmu
             public void TestHalt()
             {
                 // pad to 64 bits for opc/extA/extB read during decode
-                DeviceState ds = new("4AC8000000000000", string.Empty, false);
+                DeviceState ds = new(Encoding.UTF8.GetBytes("4AC8000000000000"), new byte[0], false);
                 ds.Reset(pc: 0, setCREG: false);
 
                 CFMain.DecodeAndExecuteAtPC(ds);

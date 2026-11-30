@@ -3,11 +3,26 @@
     public static class CFTypes
     {
         public class DeviceState
-        { 
-            public DeviceState(string? progRom, string? suppRom, bool stepInstruction)
+        {
+            public DeviceState Clone()
             {
-                step_instruction = stepInstruction;
+                DeviceState copy = (DeviceState)MemberwiseClone();
 
+                //copy.RAM = (uint[])RAM.Clone();
+                copy.D = (uint[])D.Clone();
+                copy.A = (uint[])A.Clone();
+
+                return copy;
+            }
+
+            public DeviceState(byte[] progRom, byte[] suppRom, bool stepInstruction)
+            {
+
+            step_instruction = stepInstruction;
+                prog_rom = progRom;
+                supp_rom = suppRom;
+
+                /*
                 // 4MB program ROM
                 if (!string.IsNullOrEmpty(progRom))
                 {
@@ -41,10 +56,8 @@
                 {
                     Console.WriteLine("[!] No supplimentary ROM data loaded.");
                 }
+                */
             }
-
-            public readonly byte[] prog_rom = new byte[256];
-            public readonly byte[] supp_rom = new byte[256];
 
             private bool step_instruction;
             public bool CPU_HALT = false;
@@ -76,10 +89,13 @@
             };
 
             public static int RAM_SIZE = 0x2FFFFFF; // 2x 512K x 16Bit x 2 bank chips
-            private readonly uint[] RAM = new uint[RAM_SIZE];
+            private uint[] RAM = new uint[RAM_SIZE];
 
             public uint perihph_base = 0x01FFE000;
             public uint perihph_end = 0x01FFFFFF;
+
+            public readonly byte[] prog_rom;
+            public readonly byte[] supp_rom;
 
             public uint RamRead(uint addr, Size sz)
             {

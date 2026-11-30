@@ -11,8 +11,6 @@ namespace CFEmu
 {
     public class CFMain
     {
-        public static bool STEP_INSTRUCTION = false;    // TRUE to single-step through instructions
-
         /// <summary>
         /// Hack-y way to ensure emulation isn't stuck on a peripheral read expecting a specific value
         /// </summary>
@@ -25,7 +23,7 @@ namespace CFEmu
             switch (ds.PC)
             {
                 case 0x520:
-                    addr = 0x01FFF720; value = 0x1; patchSize = Size.Byte;
+                    //addr = 0x01FFF720; value = 0x1; patchSize = Size.Byte;
                     break;
                 case 0xA8E:
                     addr = 0x01FFFB06; value = 0x86; patchSize = Size.Byte;
@@ -45,12 +43,16 @@ namespace CFEmu
             }
         }
 
+        private static bool STEP_INSTRUCTION = false;
+
         static void Main(string[] args)
         {
-            Console.ForegroundColor = ConsoleColor.White;
             Console.Title = "CFEmu";
 
-            DeviceState ds = new("prog_rom.bin", "supp_rom.BIN", STEP_INSTRUCTION);
+            byte[] progRom = File.ReadAllBytes("prog_rom.bin");
+            byte[] suppRom = File.ReadAllBytes("supp_rom.bin"); 
+
+            DeviceState ds = new(progRom, suppRom, STEP_INSTRUCTION);
 
             ds.Reset();
             ds.EnableClock();

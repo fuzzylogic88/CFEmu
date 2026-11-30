@@ -4,3 +4,7 @@
 /CFEmu/obj
 /CFTests/bin/Debug/net10.0
 /CFTests/obj
+/CFEmu_UI/bin/Debug/net10.0-windows
+/CFEmu_UI/obj
+/CFEmu_UI/bin/Release/net10.0-windows
+/CFTests/bin/Release/net10.0

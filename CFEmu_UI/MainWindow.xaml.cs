@@ -79,6 +79,8 @@ namespace CFEmu_UI
         CancellationToken _ct;
         private async Task StartProgram()
         {
+            stepEn = false;
+
             // set up device state and load ROM
             byte[] progRom = File.ReadAllBytes("prog_rom.bin");
             byte[] suppRom = File.ReadAllBytes("supp_rom.bin");
@@ -94,8 +96,18 @@ namespace CFEmu_UI
             _mainViewModel.CurrentDevice.EnableClock();
             while (!_mainViewModel.CurrentDevice.CPU_HALT)
             {
-                //await _StepSem.WaitAsync(_ct);
+                if (stepEn)
+                {
+                    await _StepSem.WaitAsync(_ct);
+                }
 
+                if (_mainViewModel.CurrentDevice.PC == 0x4C6)
+                {
+                    Console.WriteLine("break!");
+                    stepEn = true;
+                }
+
+                CFMain.ApplyPeriphState(_mainViewModel.CurrentDevice);
                 CFMain.DecodeAndExecuteAtPC(_mainViewModel.CurrentDevice);
                 DataRegisterView.RefreshRegisters(_mainViewModel.CurrentDevice);
 
@@ -107,6 +119,7 @@ namespace CFEmu_UI
                 }
             }
         }
+        private bool stepEn = false;
 
         private void HaltButton_Click(object sender, RoutedEventArgs e)
         {
@@ -132,6 +145,29 @@ namespace CFEmu_UI
             else
             {
                 Console.WriteLine("No remaining states in list to restore!");
+            }
+        }
+
+        private void MemWriteButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_mainViewModel.CurrentDevice != null)
+            {
+
+                string addr = memWriteAddrTextBox.Text.Trim();
+                string value = memWriteValueTextBox.Text.Trim();
+
+                if (addr.Length == 8 && uint.TryParse(addr, System.Globalization.NumberStyles.HexNumber, null, out uint address))
+                {
+                    if (value.Length == 8 && uint.TryParse(value, System.Globalization.NumberStyles.HexNumber, null, out uint ramValue))
+                    {
+                        _mainViewModel.CurrentDevice.RamWrite(address, ramValue, CFTypes.Size.Long);
+                        Console.WriteLine($"Memory[0x{address:X8}] set to 0x{ramValue:X8}");
+                    }
+                }
+                else
+                {
+                    Console.WriteLine("Invalid input! Please enter an 8-digit hexadecimal number.");
+                }
             }
         }
     }

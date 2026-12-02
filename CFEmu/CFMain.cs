@@ -15,7 +15,7 @@ namespace CFEmu
         /// Hack-y way to ensure emulation isn't stuck on a peripheral read expecting a specific value
         /// </summary>
         /// <param name="ds"></param>
-        static void ApplyPeriphState(DeviceState ds)
+        public static void ApplyPeriphState(DeviceState ds)
         {
             uint addr = 0, value = 0;
             Size patchSize = Size.Unknown;
@@ -23,13 +23,21 @@ namespace CFEmu
             switch (ds.PC)
             {
                 case 0x520:
-                    //addr = 0x01FFF720; value = 0x1; patchSize = Size.Byte;
+                    addr = 0x01FFF720; value = 0x1; patchSize = Size.Byte;
                     break;
                 case 0xA8E:
                     addr = 0x01FFFB06; value = 0x86; patchSize = Size.Byte;
                     break;
                 case 0xAD8:
                     addr = 0x01FFFB00; value = 0x53; patchSize = Size.Byte;
+                    break;
+                case 0xA84:
+                    addr = 0x01FFFB06; value = 0x80; patchSize = Size.Byte;
+                    break;
+                case 0xAAA:
+                    addr = 0x01FFFB00; value = 0x80; patchSize = Size.Byte;
+                    break;
+                case 0x23E8C:
                     break;
             }
 
